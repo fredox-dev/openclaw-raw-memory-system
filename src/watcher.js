@@ -583,7 +583,7 @@ function poll(config) {
 function start() {
   const config = getConfig();
 
-  log('Backup watcher v3.0 starting...');
+  log('Backup watcher v3.1 starting...');
   log('Backup destination: ' + config.backupBase);
   log('Timezone: ' + config.timezone);
   log(`Agent mapping: ${Object.keys(config.agentMapping).length} agent(s) configured`);
@@ -591,6 +591,24 @@ function start() {
 
   // Ensure backup directory exists
   fs.mkdirSync(config.backupBase, { recursive: true });
+
+  // Single-instance lock (v3.1): exit if another live watcher holds the PID file
+  const pidFile = path.join(config.backupBase, 'watcher.pid');
+  try {
+    const prev = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+    if (prev && prev.pid && prev.pid !== process.pid) {
+      try {
+        process.kill(prev.pid, 0);
+        log(`Another watcher is already running (PID ${prev.pid}) — exiting.`);
+        process.exit(0);
+      } catch {
+        log(`Stale PID file (watcher ${prev.pid} gone) — taking over.`);
+      }
+    }
+  } catch {
+    // no readable PID file — proceed
+  }
+  fs.writeFileSync(pidFile, JSON.stringify({ pid: process.pid, startedAtMs: Date.now() }));
 
   // v2→v3 state migration — must run BEFORE any poll writes the new state file
   migrateStateFile(config);
@@ -614,6 +632,7 @@ function start() {
   const shutdown = () => {
     log('Watcher shutting down');
     clearInterval(interval);
+    try { fs.unlinkSync(pidFile); } catch {}
     process.exit(0);
   };
 
